@@ -312,42 +312,60 @@ function parseCSV(text) {
 function toNum(v)  { return (v===''||v==null) ? 0 : (Number(v)||0); }
 function toBool(v) { return v ? ['true','yes','1','y'].includes(String(v).toLowerCase().trim()) : false; }
 
+// Week dates arrive from Google as "Mon Jan 04 2027 00:00:00 GMT…"; typed ones as "16 Jun".
+// Returns a real date (or null) so weeks from different years never get mixed up.
+function parseWeek(raw) {
+  const t = String(raw||'').trim();
+  const idx = m => MON.findIndex(n => n.toLowerCase() === m.slice(0,3).toLowerCase());
+  let m = t.match(/^[A-Za-z]{3} ([A-Za-z]{3}) (\d{1,2}) (\d{4})/);
+  if (m && idx(m[1]) >= 0) return new Date(+m[3], idx(m[1]), +m[2]);
+  m = t.match(/^(\d{1,2})\s+([A-Za-z]+)(?:\s+(\d{4}))?$/);
+  if (!m || idx(m[2]) < 0) return null;
+  if (m[3]) return new Date(+m[3], idx(m[2]), +m[1]);
+  const today = new Date(), dt = new Date(today.getFullYear(), idx(m[2]), +m[1]);
+  if (dt - today > 183*86400000) dt.setFullYear(dt.getFullYear()-1);
+  return dt;
+}
+function weekLabel(d) { return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; }
+
 function loadSheetData(text) {
   const rows = parseCSV(text);
-  const dataRows = rows.slice(2).filter(r => r[0]?.trim());
-  const weeks = [], data = {};
-  dataRows.forEach(c => {
-    const wk = c[0]?.trim(); if (!wk) return;
-    weeks.push(wk);
+  const today = new Date(); today.setHours(0,0,0,0);
+  const found = [], data = {};
+  rows.forEach(c => {
+    const dt = parseWeek(c[0]); if (!dt) return;           // skips the heading rows
+    const filled = c.slice(1).some(v => v !== '' && v.toLowerCase() !== 'false');
+    if (dt > today && !filled) return;                     // hide future weeks with nothing in them
+    // The 2027 tab onwards has "Impact Reports Handed Out" after Retail Partners,
+    // so everything from LinkedIn Contacts sits one column further right.
+    const s = dt.getFullYear() >= 2027 ? 1 : 0;
+    const wk = weekLabel(dt);
+    if (!data[wk]) found.push({ wk, dt });
     data[wk] = {
-      crmContacts:         toNum(c[1]),   outreachActions:  toNum(c[2]),
-      retailPartners:      toNum(c[3]),   linkedinContacts: toNum(c[4]),
-      allLogged:           toBool(c[5]),
-      stakeholderMeetings: toNum(c[6]),   partnershipConvos:  toNum(c[7]),
-      confirmedOpps:       toNum(c[8]),   featuresProgressed: toNum(c[9]),
-      retailConvos:        toNum(c[10]),  retailTestOpps:     toNum(c[11]),
-      collabLeads:         toNum(c[12]),  networkingEvents:   toNum(c[13]),
-      linkedinPost:        toBool(c[14]), pipelineUpdate:     toBool(c[15]),
-      templateImproved:    toBool(c[16]),
+      crmContacts:         toNum(c[1]),     outreachActions:    toNum(c[2]),
+      retailPartners:      toNum(c[3]),     linkedinContacts:   toNum(c[4+s]),
+      allLogged:           toBool(c[5+s]),
+      stakeholderMeetings: toNum(c[6+s]),   partnershipConvos:  toNum(c[7+s]),
+      confirmedOpps:       toNum(c[8+s]),   featuresProgressed: toNum(c[9+s]),
+      retailConvos:        toNum(c[10+s]),  retailTestOpps:     toNum(c[11+s]),
+      collabLeads:         toNum(c[12+s]),  networkingEvents:   toNum(c[13+s]),
+      linkedinPost:        toBool(c[14+s]), pipelineUpdate:     toBool(c[15+s]),
+      templateImproved:    toBool(c[16+s]),
     };
   });
-  return { weeks, data };
+  found.sort((a,b) => a.dt - b.dt);
+  return { weeks: found.map(f => f.wk), data };
 }
 
 // ═══════════════════════════════════════════════════════════════
 // MONTH UTILITIES
 // ═══════════════════════════════════════════════════════════════
-const MON      = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-const MON_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
 function getMonthKey(lbl) {
-  // Accepts "16 Jun", "16 June", "16 june" — always returns 3-letter key or null
-  const p = lbl.trim().split(/\s+/);
-  if (p.length < 2) return null;
-  const m = p[p.length - 1]; // last token is the month
-  if (MON.includes(m)) return m;
-  const fi = MON_FULL.findIndex(n => n.toLowerCase() === m.toLowerCase());
-  return fi >= 0 ? MON[fi] : null;
+  // "4 Jan 2027" → "Jan 2027", so January 2027 and January 2028 stay separate
+  const d = parseWeek(lbl);
+  return d ? `${MON[d.getMonth()]} ${d.getFullYear()}` : null;
 }
 
 function getMonths(weeks) {
@@ -417,12 +435,14 @@ function KpiCard({ kpi, d, targets, cv, sparkVals, view }) {
   const target  = targets[key];
   const isMonth = view === 'month';
 
+  // Target label
   const tgtLbl = yesNo
     ? `target: yes / ${mo ? 'month' : 'week'}`
     : WEEKLY_KEYS.includes(key) && isMonth
       ? `target: ${target} / month`
       : `target: ${target}${unit ? ' '+unit : ''} / ${mo ? 'month' : 'week'}`;
 
+  // RAG
   let rc, rl;
   if (yesNo) {
     rc = actual ? 'rg' : 'rr';
@@ -432,6 +452,7 @@ function KpiCard({ kpi, d, targets, cv, sparkVals, view }) {
     rc = 'r'+r; rl = ragLabel(r);
   }
 
+  // Hero + sub
   let hero, sub;
   if (yesNo) {
     hero = actual
@@ -565,17 +586,10 @@ function App() {
         const { weeks:w, data:d } = loadSheetData(text);
         if (!w.length) throw new Error('empty');
         setWeeks(w); setData(d);
-        const MIDX = {Jan:0,Feb:1,Mar:2,Apr:3,May:4,Jun:5,Jul:6,Aug:7,Sep:8,Oct:9,Nov:10,Dec:11};
+        // Default to most recent week ≤ today
         const today = new Date(); today.setHours(0,0,0,0);
-        const toDate = lbl => {
-          const p = lbl.trim().split(' '); if (p.length!==2) return null;
-          const yr = today.getFullYear();
-          const dt = new Date(yr, MIDX[p[1]]??0, parseInt(p[0],10));
-          if (dt-today > 183*86400000) dt.setFullYear(yr-1);
-          return dt;
-        };
         let best = w[0];
-        for (const wk of w) { const dt=toDate(wk); if (dt && dt<=today) best=wk; }
+        for (const wk of w) { const dt=parseWeek(wk); if (dt && dt<=today) best=wk; }
         setWeek(best);
         setMonth(getMonthKey(best));
         setStatus('ok');
@@ -595,6 +609,7 @@ function App() {
     view==='month' && currentData?._n ? monthTargets(currentData._n) : TARGETS
   ), [view, currentData]);
 
+  // Navigation
   const wIdx = weeks.indexOf(week),  mIdx = months.indexOf(month);
   function prevWeek()  { if (wIdx>0)              setWeek(weeks[wIdx-1]);   }
   function nextWeek()  { if (wIdx<weeks.length-1)  setWeek(weeks[wIdx+1]);   }
@@ -606,11 +621,13 @@ function App() {
   const canNext = view==='week' ? wIdx<weeks.length-1 : mIdx<months.length-1;
   const navLbl  = view==='week' ? week                : month;
 
+  // Header copy
   const h1  = view==='week'  ? `Week of ${week||'…'}` : `${month||'…'} — Monthly View`;
   const sub = view==='week'
     ? `w/c ${week||''} · 16 metrics across 5 sections`
     : `${currentData?._n??'?'} weeks of data · 16 metrics · aggregated totals`;
 
+  // ── Error / loading states ──
   if (status==='loading') return (
     <div className="state-wrap">
       <div className="state-card">
@@ -650,6 +667,7 @@ function App() {
     </div>
   );
 
+  // ── Main UI ──
   return (
     <>
       <header className="topbar">
