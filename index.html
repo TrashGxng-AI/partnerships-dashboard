@@ -29,6 +29,7 @@
       --s-green:  #4CAF50;
       --s-orange: #FF7043;
       --s-grey:   #607D8B;
+      --s-gold:   #F0B429;
       --radius:   6px;
     }
     html { scroll-behavior: smooth; }
@@ -127,6 +128,15 @@
     }
     .week-nav button:hover:not(:disabled) { color: var(--cyan); }
     .week-nav button:disabled { opacity: 0.25; cursor: default; }
+    .now-btn {
+      font-family: inherit; font-size: 12px; font-weight: 700; color: #000; background: var(--cyan);
+      border: 1px solid var(--cyan); border-radius: var(--radius); padding: 8px 12px; cursor: pointer; white-space: nowrap;
+    }
+    .now-btn:disabled { color: var(--muted); background: transparent; border-color: var(--border); cursor: default; }
+    @media (max-width: 760px) {
+      .page-header { flex-direction: column; align-items: stretch; }
+      .header-right { flex-wrap: wrap; }
+    }
     .week-nav span {
       font-family: 'DM Mono', monospace; font-size: 14px; font-weight: 500;
       color: var(--white); min-width: 70px; text-align: center;
@@ -194,7 +204,7 @@
     .rg { color: var(--g); background: rgba(52,210,122,0.08); border: 1px solid rgba(52,210,122,0.2); }
     .ra { color: var(--a); background: rgba(240,180,41,0.08); border: 1px solid rgba(240,180,41,0.2); }
     .rr { color: var(--r); background: rgba(224,82,82,0.08); border: 1px solid rgba(224,82,82,0.2); }
-    .rn { color: var(--gr); background: rgba(74,85,104,0.1); border: 1px solid rgba(74,85,104,0.2); }
+    .rn { color: #A9B8D0; background: rgba(169,184,208,0.08); border: 1px solid rgba(169,184,208,0.25); }
     .kc-hero { font-size: 46px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; color: var(--white); margin-bottom: 5px; }
     .kc-hero.dim { color: rgba(255,255,255,0.12); }
     .kc-sub { font-family: 'DM Mono', monospace; font-size: 13px; color: var(--muted); margin-bottom: 6px; letter-spacing: 0.02em; }
@@ -264,6 +274,14 @@ const SECTIONS = [
     { id:'P03', label:'Retail Partners Researched',   key:'retailPartners',   unit:'partners' },
     { id:'P04', label:'LinkedIn Contacts Added',      key:'linkedinContacts', unit:'contacts' },
     { id:'P05', label:'All Contacts Logged 48hrs',    key:'allLogged',        yesNo:true      },
+    { id:'P17', label:'Impact Reports Handed Out',    key:'impactReports',    unit:'reports', noTarget:true, since:2027 },
+  ]},
+  // Income is recorded without targets until Tayo sets them. To add one: put the key in
+  // TARGETS (and in WEEKLY_KEYS if it is a weekly target), then remove noTarget here.
+  { title:'Income', freq:'Weekly', cv:'--s-gold', cr:'240,180,41', since:2027, kpis:[
+    { id:'P18', label:'Value of New Opportunities',         key:'newOppValue',     money:true, unit:'in new opportunities', noTarget:true, since:2027 },
+    { id:'P19', label:'Income Confirmed',                   key:'incomeConfirmed', money:true, unit:'confirmed',            noTarget:true, since:2027 },
+    { id:'P20', label:'Developer or Council Conversations', key:'devCouncilConvos', unit:'conversations',                   noTarget:true, since:2027 },
   ]},
   { title:'Partnerships & Stakeholders', freq:'Monthly', cv:'--s-purple', cr:'156,39,176', kpis:[
     { id:'P06', label:'Stakeholder Meetings',         key:'stakeholderMeetings', unit:'meetings', mo:true },
@@ -285,6 +303,12 @@ const SECTIONS = [
     { id:'P16', label:'Template Created / Improved', key:'templateImproved', yesNo:true, mo:true },
   ]},
 ];
+
+// Impact reports and income only exist in the tracker from 2027, so earlier weeks don't show them
+function sectionsFor(year) {
+  return SECTIONS.filter(s => !s.since || year >= s.since)
+    .map(s => ({ ...s, kpis: s.kpis.filter(k => !k.since || year >= k.since) }));
+}
 
 // ═══════════════════════════════════════════════════════════════
 // CSV PARSER
@@ -310,6 +334,12 @@ function parseCSV(text) {
 }
 
 function toNum(v)  { return (v===''||v==null) ? 0 : (Number(v)||0); }
+// Blank stays blank (null) so "nothing entered" never looks like a real zero; accepts £1,500 or 1500
+function toAmount(v) {
+  const t = String(v==null?'':v).replace(/[£,\s]/g,'');
+  return t==='' || isNaN(Number(t)) ? null : Number(t);
+}
+function money(n) { return '£' + n.toLocaleString('en-GB', { maximumFractionDigits: Number.isInteger(n)?0:2, minimumFractionDigits: Number.isInteger(n)?0:2 }); }
 function toBool(v) { return v ? ['true','yes','1','y'].includes(String(v).toLowerCase().trim()) : false; }
 
 // Week dates arrive from Google as "Mon Jan 04 2027 00:00:00 GMT…"; typed ones as "16 Jun".
@@ -351,6 +381,11 @@ function loadSheetData(text) {
       collabLeads:         toNum(c[12+s]),  networkingEvents:   toNum(c[13+s]),
       linkedinPost:        toBool(c[14+s]), pipelineUpdate:     toBool(c[15+s]),
       templateImproved:    toBool(c[16+s]),
+      impactReports:       s ? toAmount(c[4])  : null,
+      newOppValue:         s ? toAmount(c[18]) : null,
+      incomeConfirmed:     s ? toAmount(c[19]) : null,
+      devCouncilConvos:    s ? toAmount(c[20]) : null,
+      _y:                  dt.getFullYear(),
     };
   });
   found.sort((a,b) => a.dt - b.dt);
@@ -380,6 +415,7 @@ function aggregateMonth(mWeeks, data) {
   const rows = mWeeks.map(w => data[w]).filter(Boolean);
   if (!rows.length) return null;
   const sum = k => rows.reduce((s,r) => s+(r[k]||0), 0);
+  const sumOrBlank = k => rows.some(r => r[k]!=null) ? sum(k) : null;
   return {
     crmContacts:         sum('crmContacts'),
     outreachActions:     sum('outreachActions'),
@@ -397,6 +433,11 @@ function aggregateMonth(mWeeks, data) {
     linkedinPost:        rows.some(r => r.linkedinPost),
     pipelineUpdate:      rows.some(r => r.pipelineUpdate),
     templateImproved:    rows.some(r => r.templateImproved),
+    impactReports:       sumOrBlank('impactReports'),
+    newOppValue:         sumOrBlank('newOppValue'),
+    incomeConfirmed:     sumOrBlank('incomeConfirmed'),
+    devCouncilConvos:    sumOrBlank('devCouncilConvos'),
+    _y:                  rows[0]._y,
     _n:                  rows.length,
   };
 }
@@ -430,13 +471,15 @@ function sparkPoints(vals) {
 // KPI CARD
 // ═══════════════════════════════════════════════════════════════
 function KpiCard({ kpi, d, targets, cv, sparkVals, view }) {
-  const { id, label, key, unit, yesNo, mo } = kpi;
+  const { id, label, key, unit, yesNo, mo, noTarget } = kpi;
   const actual  = d ? d[key] : null;
   const target  = targets[key];
   const isMonth = view === 'month';
 
   // Target label
-  const tgtLbl = yesNo
+  const tgtLbl = noTarget
+    ? 'no target set yet'
+    : yesNo
     ? `target: yes / ${mo ? 'month' : 'week'}`
     : WEEKLY_KEYS.includes(key) && isMonth
       ? `target: ${target} / month`
@@ -444,7 +487,9 @@ function KpiCard({ kpi, d, targets, cv, sparkVals, view }) {
 
   // RAG
   let rc, rl;
-  if (yesNo) {
+  if (noTarget) {
+    rc = 'rn'; rl = 'Recording Only';
+  } else if (yesNo) {
     rc = actual ? 'rg' : 'rr';
     rl = actual ? '▲ On Track' : '▼ Off Track';
   } else {
@@ -463,7 +508,7 @@ function KpiCard({ kpi, d, targets, cv, sparkVals, view }) {
     hero = <div className="kc-hero dim">—</div>;
     sub  = 'no data entered';
   } else {
-    hero = <div className="kc-hero">{actual}</div>;
+    hero = <div className="kc-hero">{kpi.money ? money(actual) : actual}</div>;
     sub  = unit ? `${unit} ${isMonth?'this month':'this week'}` : '';
   }
 
@@ -506,8 +551,9 @@ function SectionBand({ sec, d, targets, allData, weeks, view }) {
       </div>
       <div className="kpi-grid">
         {sec.kpis.map(kpi => {
-          const sv = !kpi.yesNo && weeks.length >= 2
-            ? weeks.slice(-8).map(w => allData[w]?.[kpi.key] ?? 0)
+          const wks = kpi.since ? weeks.filter(w => allData[w]?._y >= kpi.since) : weeks;
+          const sv = !kpi.yesNo && wks.length >= 2
+            ? wks.slice(-8).map(w => allData[w]?.[kpi.key] ?? 0)
             : null;
           return <KpiCard key={kpi.id} kpi={kpi} d={d} targets={targets} cv={sec.cv} sparkVals={sv} view={view} />;
         })}
@@ -553,6 +599,7 @@ function StatChips({ d, targets }) {
   if (!d) return null;
   const cnt = {g:0,a:0,r:0,n:0};
   SECTIONS.forEach(sec => sec.kpis.forEach(kpi => {
+    if (kpi.noTarget) return;                              // no target, so never on or off track
     const actual = d[kpi.key];
     const r = kpi.yesNo ? (actual?'g':'r') : getRag(calcPct(actual, targets[kpi.key]));
     cnt[r]++;
@@ -575,6 +622,7 @@ function App() {
   const [data,   setData]   = useState({});
   const [week,   setWeek]   = useState(null);
   const [month,  setMonth]  = useState(null);
+  const [nowWk,  setNowWk]  = useState(null);
   const [view,   setView]   = useState('week');
   const [status, setStatus] = useState('loading');
 
@@ -591,6 +639,7 @@ function App() {
         let best = w[0];
         for (const wk of w) { const dt=parseWeek(wk); if (dt && dt<=today) best=wk; }
         setWeek(best);
+        setNowWk(best);
         setMonth(getMonthKey(best));
         setStatus('ok');
       })
@@ -621,11 +670,18 @@ function App() {
   const canNext = view==='week' ? wIdx<weeks.length-1 : mIdx<months.length-1;
   const navLbl  = view==='week' ? week                : month;
 
+  const nowMonth = getMonthKey(nowWk);
+  const onNow    = view==='week' ? week===nowWk : month===nowMonth;
+  function goNow() { if (view==='week') setWeek(nowWk); else setMonth(nowMonth); }
+
+  const secs = sectionsFor(currentData?._y || 0);
+  const nKpi = secs.reduce((n,s) => n+s.kpis.length, 0);
+
   // Header copy
   const h1  = view==='week'  ? `Week of ${week||'…'}` : `${month||'…'} — Monthly View`;
   const sub = view==='week'
-    ? `w/c ${week||''} · 16 metrics across 5 sections`
-    : `${currentData?._n??'?'} weeks of data · 16 metrics · aggregated totals`;
+    ? `w/c ${week||''} · ${nKpi} metrics across ${secs.length} sections`
+    : `${currentData?._n??'?'} weeks of data · ${nKpi} metrics · aggregated totals`;
 
   // ── Error / loading states ──
   if (status==='loading') return (
@@ -709,12 +765,15 @@ function App() {
               <button onClick={onNext} disabled={!canNext}>›</button>
             </div>
           )}
+          {weeks.length>0 && (
+            <button className="now-btn" onClick={goNow} disabled={onNow}>{view==='week' ? 'This week' : 'This month'}</button>
+          )}
         </div>
       </div>
 
       <main className="content">
         {view==='week' && <HealthBanner d={currentData} targets={targets} />}
-        {SECTIONS.map(sec => (
+        {secs.map(sec => (
           <SectionBand key={sec.title} sec={sec} d={currentData} targets={targets}
             allData={data} weeks={weeks} view={view} />
         ))}
